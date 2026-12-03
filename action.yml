@@ -4,7 +4,7 @@ author: petercipov
 
 inputs:
   exporters:
-    description: "OpenTelemetry destinations, in the Hotline config format (a YAML list of `otlp:` entries). Secrets are written as `{ env: NAME }` and the step needs `env:` with that name. Empty (for example a pull request from a fork) means the action does nothing."
+    description: "OpenTelemetry destinations, in the Hotline config format (a YAML list of `otlp:` entries). Secrets are written as `{ env: NAME }` and the step needs `env:` with that name. An entry without `queueFolder` and `queueDisk` gets a 256MiB disk queue on the runner. Empty (for example a pull request from a fork) means the action does nothing."
     required: false
     default: ''
   apis:
