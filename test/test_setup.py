@@ -1,3 +1,4 @@
+import json
 import subprocess
 import unittest
 
@@ -235,6 +236,56 @@ class Issuer(Base):
         self.assertIn(f"ca-cert={crt}", self.read("GITHUB_OUTPUT"))
         self.assertIn(f"HOTLINE_CA_CERT={crt}", self.read("GITHUB_ENV"))
         self.assertIn("NODE_EXTRA_CA_CERTS=", self.read("GITHUB_ENV"))
+
+
+AUTHORITY_CERT = "-----BEGIN CERTIFICATE-----\nCI authority\n-----END CERTIFICATE-----\n"
+AUTHORITY_KEY = "-----BEGIN PRIVATE KEY-----\nsecret-key-text\n-----END PRIVATE KEY-----\n"
+
+
+class BatchAuthority(Base):
+    def with_authority(self, **extra):
+        self.setup_job(HOTLINE_IN_BATCH_AUTHORITY_CERT=AUTHORITY_CERT,
+                       HOTLINE_IN_BATCH_AUTHORITY_KEY=AUTHORITY_KEY, **extra)
+
+    def test_without_an_authority_the_proxy_signs_with_its_own_keys(self):
+        self.setup_job()
+        self.assertNotIn("ledger", self.config())
+        self.assertEqual(sorted(self.config()["certs"]), ["ci"])
+
+    def test_signs_batches_under_the_given_authority(self):
+        self.with_authority()
+        config = self.config()
+        self.assertEqual(config["certs"]["batch-authority"],
+                         {"cert": "/etc/hotline/ci/batch-authority.crt",
+                          "key": "/etc/hotline/ci/batch-authority.key"})
+        self.assertEqual(config["ledger"], {"signing": {"cert": "batch-authority"}})
+        self.assertEqual((self.state / "ca" / "batch-authority.crt").read_text(), AUTHORITY_CERT)
+
+    def test_only_the_proxys_own_user_can_read_the_authority_key(self):
+        self.with_authority()
+        key = self.state / "ca" / "batch-authority.key"
+        self.assertEqual(key.read_text(), AUTHORITY_KEY)
+        self.assertEqual(key.stat().st_mode & 0o077, 0)
+        self.assertTrue(self.called(f"sudo chown 64321 {key}"))
+        self.assertTrue(self.called(f"sudo chmod 400 {key}"))
+
+    def test_never_puts_the_authority_key_in_a_command_the_config_or_an_output(self):
+        self.with_authority()
+        seen = (" ".join(self.system.calls) + self.output + self.read("GITHUB_ENV")
+                + self.read("GITHUB_OUTPUT") + json.dumps(self.config()))
+        self.assertNotIn("secret-key-text", seen)
+
+    def test_a_certificate_without_its_key_fails_open_and_says_which_is_missing(self):
+        self.setup_job(HOTLINE_IN_BATCH_AUTHORITY_CERT=AUTHORITY_CERT)
+        self.assertIn("batch-authority-key", self.output)
+        self.assertNotCalled("docker run")
+        self.assertFalse(self.state.exists())
+
+    def test_a_key_without_its_certificate_fails_open_and_says_which_is_missing(self):
+        self.setup_job(HOTLINE_IN_BATCH_AUTHORITY_KEY=AUTHORITY_KEY)
+        self.assertIn("batch-authority-cert", self.output)
+        self.assertNotCalled("docker run")
+        self.assertNotIn("secret-key-text", self.output)
 
 
 AZURE = "http://169.254.169.254/metadata/instance/compute/location?api-version=2021-02-01&format=text"

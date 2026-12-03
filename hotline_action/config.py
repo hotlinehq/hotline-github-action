@@ -38,7 +38,7 @@ def own_labels(exporters):
 
 
 def build(*, exporters, apis, labels, extra_labels, passthrough, ech_relay,
-          integration, mode, record_urls=False):
+          integration, mode, record_urls=False, batch_authority=False):
     exporters = exporters or []
     apis = apis or {}
     # the port the firewall sends secure calls to: it signs a certificate for each site with the ci issuer
@@ -86,14 +86,23 @@ def build(*, exporters, apis, labels, extra_labels, passthrough, ech_relay,
     not_passed = {"id": "not-passed", "tlsOrigination": False}
     if record_urls:
         not_passed["urlFull"] = True
+    certs = {"ci": {"cert": "/etc/hotline/ci/ca.crt", "key": "/etc/hotline/ci/ca.key"}}
+    extra = {}
+    if batch_authority:
+        # the proxy's hourly signing keys are signed by this authority, so
+        # verify can lead each batch back to a root the user trusts
+        certs["batch-authority"] = {"cert": "/etc/hotline/ci/batch-authority.crt",
+                                    "key": "/etc/hotline/ci/batch-authority.key"}
+        extra["ledger"] = {"signing": {"cert": "batch-authority"}}
     return {
         "admin": {"address": f"tcp://127.0.0.1:{ADMIN_PORT}"},
-        "certs": {"ci": {"cert": "/etc/hotline/ci/ca.crt", "key": "/etc/hotline/ci/ca.key"}},
+        "certs": certs,
         "listeners": listeners,
         "exporters": out_exporters,
         "records": {"transform": [{"labels": shared}]},
         "apis": out_apis,
         "integrations": [main, not_passed],
+        **extra,
     }
 
 

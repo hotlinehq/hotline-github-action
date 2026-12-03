@@ -44,6 +44,23 @@ Secrets reach the proxy as `{ env: NAME }`: give the step `env: NAME: ${{ secret
 
 The issuer's public certificate is the output `ca-cert` and the variable `HOTLINE_CA_CERT`; the key is never exposed. For Java: `keytool -importcert -noprompt -alias hotline-ci -file "$HOTLINE_CA_CERT" -cacerts`.
 
+## Signing under your own authority
+
+The proxy signs its records in batches, with a new key every hour. By default each key signs its own certificate, so nothing outside the records vouches for it. To have `hotline-proxy verify` lead every batch back to a root you trust, give the action a certificate authority (a certificate and key whose only job is to vouch for other keys):
+
+```yaml
+  - uses: hotlinehq/hotline-github-action@v1
+    with:
+      batch-authority-cert: ${{ vars.HOTLINE_BATCH_AUTHORITY_CERT }}   # public
+      batch-authority-key: ${{ secrets.HOTLINE_BATCH_AUTHORITY_KEY }}  # private: always a secret
+```
+
+- Keep your root offline. Give CI a short-lived intermediate authority signed by the root, and put the intermediate first in `batch-authority-cert`, then the ones above it. A leaked CI key then expires soon, and the root stays safe.
+- Store the key as an environment secret limited to protected branches, so a pull request branch cannot sign under your authority.
+- On the runner, only the proxy's own user can read the key; the job's other steps cannot.
+- The action passes the authority as given. If the proxy refuses it (expired, not an authority, a key that does not match), setup stops with a warning and the job runs without Hotline.
+- Check a copy of the records with `hotline-proxy verify <folder> --root-authority root.pem --require authority`.
+
 ## Choosing the image
 
 By default the action pulls the digest in `proxy-image.txt`, so the same version of the action always runs the same image. The `image` input replaces it: `image: edge` runs the newest build from Hotline's `main`, or give a full image reference. **An override gives up the digest pin and the signature check.** The action warns, and the job summary and the label `hotline.proxy.image` on every record carry the digest it actually pulled.
