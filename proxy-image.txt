@@ -1,2 +1,2 @@
 # The Hotline image the action pulls, by digest. Written by the 'pin image' workflow.
-ghcr.io/hotlinehq/hotline-proxy@sha256:f45bc9ee3d1a1885106c6b5799d1e3fa6eff972635fcf97da06f6188470bfb3c  # prerelease
+ghcr.io/hotlinehq/hotline-proxy@sha256:f2293230eb49e4173b146b0671fc4fe7072b546a389ddc648f449e446ed8c42b  # prerelease
