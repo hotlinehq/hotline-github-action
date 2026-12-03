@@ -31,8 +31,14 @@ def base_labels(env, region, public_ip, image_digest):
     return {k: v for k, v in labels.items() if v != ""}
 
 
+def own_labels(exporters):
+    """Endpoints of the exporters that set their own labels (resource)."""
+    return [entry["otlp"].get("endpoint", "") for entry in exporters or []
+            if isinstance(entry.get("otlp"), dict) and entry["otlp"].get("resource")]
+
+
 def build(*, exporters, apis, labels, extra_labels, passthrough, ech_relay,
-          integration, mode, signing, record_urls=False):
+          integration, mode, record_urls=False, batch_authority=False):
     exporters = exporters or []
     apis = apis or {}
     # the port the firewall sends secure calls to: it signs a certificate for each site with the ci issuer
@@ -49,13 +55,16 @@ def build(*, exporters, apis, labels, extra_labels, passthrough, ech_relay,
         "firewall": {"address": f"tcp://127.0.0.1:{INTERCEPT_PORT}", "transparent": transparent},
     }
 
+    # The proxy sends the same labels to every exporter and refuses labels set
+    # on one exporter. An exporter's own labels move into the shared ones:
+    # ours, then the labels input, then each exporter's in order, the later winning.
+    shared = {**labels, **(extra_labels or {})}
     out_exporters = []
     for entry in exporters:
         entry = dict(entry)
-        if "otlp" in entry:
+        if isinstance(entry.get("otlp"), dict):
             otlp = dict(entry["otlp"])
-            # the exporter's own labels win over the extra labels, which win over ours
-            otlp["resource"] = {**labels, **(extra_labels or {}), **(otlp.get("resource") or {})}
+            shared.update(otlp.pop("resource", None) or {})
             entry["otlp"] = otlp
         out_exporters.append(entry)
 
@@ -72,20 +81,28 @@ def build(*, exporters, apis, labels, extra_labels, passthrough, ech_relay,
     main = {"id": integration}
     if out_apis:
         main["apis"] = sorted(out_apis)
-    if signing:
-        main["fingerprintKey"] = {"env": "HOTLINE_SIGNING_KEY"}
     # plain calls sent here by the redirect must go out as plain; this entry is
     # also the default for the setting that puts the address on minimal records
     not_passed = {"id": "not-passed", "tlsOrigination": False}
     if record_urls:
         not_passed["urlFull"] = True
+    certs = {"ci": {"cert": "/etc/hotline/ci/ca.crt", "key": "/etc/hotline/ci/ca.key"}}
+    extra = {}
+    if batch_authority:
+        # the proxy's hourly signing keys are signed by this authority, so
+        # verify can lead each batch back to a root the user trusts
+        certs["batch-authority"] = {"cert": "/etc/hotline/ci/batch-authority.crt",
+                                    "key": "/etc/hotline/ci/batch-authority.key"}
+        extra["ledger"] = {"signing": {"cert": "batch-authority"}}
     return {
         "admin": {"address": f"tcp://127.0.0.1:{ADMIN_PORT}"},
-        "certs": {"ci": {"cert": "/etc/hotline/ci/ca.crt", "key": "/etc/hotline/ci/ca.key"}},
+        "certs": certs,
         "listeners": listeners,
         "exporters": out_exporters,
+        "records": {"transform": [{"labels": shared}]},
         "apis": out_apis,
         "integrations": [main, not_passed],
+        **extra,
     }
 
 

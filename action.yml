@@ -31,8 +31,12 @@ inputs:
     description: "Outgoing plain HTTP ports sent to the proxy, as a YAML list."
     required: false
     default: '[80]'
-  signing-key:
-    description: "A secret that signs the records. Without it records are sent unsigned."
+  batch-authority-cert:
+    description: "Optional. A certificate authority, in PEM, that signs the proxy's hourly signing keys, so verify can lead every batch back to a root you trust. Put the authority first, then the ones above it up to the root. Best a short-lived intermediate, so the root stays offline. Needs batch-authority-key. Empty means the proxy's keys sign their own certificates."
+    required: false
+    default: ''
+  batch-authority-key:
+    description: "The private key of batch-authority-cert, in PEM. Always from a secret, best an environment secret limited to protected branches. Only the proxy's own user can read it on the runner."
     required: false
     default: ''
   record-urls:
@@ -84,7 +88,8 @@ runs:
         HOTLINE_IN_ECH_RELAY: ${{ inputs.ech-relay }}
         HOTLINE_IN_TLS_PORTS: ${{ inputs.tls-ports }}
         HOTLINE_IN_HTTP_PORTS: ${{ inputs.http-ports }}
-        HOTLINE_IN_SIGNING_KEY: ${{ inputs.signing-key }}
+        HOTLINE_IN_BATCH_AUTHORITY_CERT: ${{ inputs.batch-authority-cert }}
+        HOTLINE_IN_BATCH_AUTHORITY_KEY: ${{ inputs.batch-authority-key }}
         HOTLINE_IN_RECORD_URLS: ${{ inputs.record-urls }}
         HOTLINE_IN_MODE: ${{ inputs.mode }}
         HOTLINE_IN_IMAGE: ${{ inputs.image }}

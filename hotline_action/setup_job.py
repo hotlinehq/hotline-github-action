@@ -19,6 +19,21 @@ def _list(system, text, default):
     return default if value is None else value
 
 
+def hand_to_proxy(system, path):
+    """Only the proxy's own user can read the key from now on; the job's steps cannot."""
+    system.run("sudo", "chown", str(PROXY_UID), str(path))
+    system.run("sudo", "chmod", "400", str(path))
+
+
+def write_private(system, path, text):
+    old_umask = os.umask(0o077)
+    try:
+        path.write_text(text)
+    finally:
+        os.umask(old_umask)
+    hand_to_proxy(system, path)
+
+
 def run_setup(env, system, root, log=print):
     mode = env.get("HOTLINE_IN_MODE") or "firewall"
 
@@ -62,6 +77,11 @@ def run_setup(env, system, root, log=print):
         ech_relay = _list(system, env.get("HOTLINE_IN_ECH_RELAY"), [])
         tls_ports = _list(system, env.get("HOTLINE_IN_TLS_PORTS"), [443])
         http_ports = _list(system, env.get("HOTLINE_IN_HTTP_PORTS"), [80])
+        authority_cert = env.get("HOTLINE_IN_BATCH_AUTHORITY_CERT", "")
+        authority_key = env.get("HOTLINE_IN_BATCH_AUTHORITY_KEY", "")
+        if bool(authority_cert.strip()) != bool(authority_key.strip()):
+            missing = "batch-authority-key" if authority_cert.strip() else "batch-authority-cert"
+            raise Fail(f"the batch authority needs both its certificate and its key; {missing} is empty")
         if mode not in ("firewall", "env"):
             raise Fail("mode must be firewall or env")
         if not isinstance(exporters, list) or not isinstance(apis, dict):
@@ -103,18 +123,30 @@ def run_setup(env, system, root, log=print):
         finally:
             os.umask(old_umask)
         crt.chmod(0o644)
-        # only the proxy's own user can read the key; the job's steps cannot
-        system.run("sudo", "chown", str(PROXY_UID), str(key))
-        system.run("sudo", "chmod", "400", str(key))
+        hand_to_proxy(system, key)
+
+        # ---- the batch authority, when given ---------------------------
+        # It vouches for the proxy's hourly signing keys. Like the issuer's
+        # key, its key is readable by the proxy's own user only.
+        batch_authority = bool(authority_cert.strip())
+        if batch_authority:
+            at("writing the batch authority")
+            write_private(system, state / "ca" / "batch-authority.key", authority_key)
+            (state / "ca" / "batch-authority.crt").write_text(authority_cert)
+            (state / "ca" / "batch-authority.crt").chmod(0o644)
 
         # ---- the config -----------------------------------------------
         at("writing the config")
-        signing = bool(env.get("HOTLINE_IN_SIGNING_KEY"))
+        moved = configuration.own_labels(exporters)
+        if moved:
+            warn(log, "Labels set on an exporter (resource) now go to every exporter, since "
+                      "the proxy sends the same labels everywhere: " + ", ".join(moved)
+                      + ". Use the 'labels' input instead.")
         config = configuration.build(
             exporters=exporters, apis=apis,
             labels=configuration.base_labels(env, found_region, public_ip, digest),
             extra_labels=extra_labels, passthrough=passthrough, ech_relay=ech_relay,
-            integration=integration, mode=mode, signing=signing,
+            integration=integration, mode=mode, batch_authority=batch_authority,
             record_urls=env.get("HOTLINE_IN_RECORD_URLS", "").lower() == "true")
         # JSON is valid YAML
         (state / "config" / "hotline-proxy.yaml").write_text(json.dumps(config, indent=2))
@@ -128,8 +160,7 @@ def run_setup(env, system, root, log=print):
             "--user", f"{PROXY_UID}:{PROXY_UID}", "--read-only", "--cap-drop", "ALL",
             "-v", f"{state}/config:/etc/hotline/config:ro", "-v", f"{state}/ca:/etc/hotline/ci:ro",
             "-v", f"{env.get('GITHUB_WORKSPACE') or os.getcwd()}:/workspace:ro",
-            *env_args, ref, "run", "--config", "/etc/hotline/config/hotline-proxy.yaml", *PROXY_STOP_FLAGS,
-            env={"HOTLINE_SIGNING_KEY": env.get("HOTLINE_IN_SIGNING_KEY", "")} if signing else None)
+            *env_args, ref, "run", "--config", "/etc/hotline/config/hotline-proxy.yaml", *PROXY_STOP_FLAGS)
         undo.append(lambda: system.try_run("docker", "rm", "-f", CONTAINER))
 
         at("waiting for the proxy to be ready")

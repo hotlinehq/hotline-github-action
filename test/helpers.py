@@ -117,8 +117,9 @@ class Base(unittest.TestCase):
     def config(self):
         return json.loads((self.state / "config" / "hotline-proxy.yaml").read_text())
 
-    def resource(self, index=0):
-        return self.config()["exporters"][index]["otlp"]["resource"]
+    def labels(self):
+        """The labels every exporter sends, written once for all of them."""
+        return self.config()["records"]["transform"][0]["labels"]
 
     def read(self, name):
         path = Path(self.env[name])
