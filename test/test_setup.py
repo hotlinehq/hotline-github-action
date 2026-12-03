@@ -59,7 +59,7 @@ class Image(Base):
 
     def test_records_the_digest_actually_pulled_on_every_exporter(self):
         self.setup_job(HOTLINE_IN_IMAGE="edge")
-        self.assertEqual(self.resource()["hotline.proxy.image"], PULLED)
+        self.assertEqual(self.labels()["hotline.proxy.image"], PULLED)
 
     def test_does_not_fall_back_to_the_pin_when_the_override_pull_fails(self):
         self.system.fail = ["docker pull"]
@@ -130,12 +130,14 @@ class Config(Base):
         self.assertNotIn("s3cret", " ".join(self.system.calls))
         self.assertNotIn("s3cret", (self.state / "config" / "hotline-proxy.yaml").read_text())
 
-    def test_signs_records_with_the_signing_key_by_name_and_leaves_it_out_when_none(self):
+    def test_ignores_the_old_signing_key_with_a_warning_since_the_proxy_signs_by_itself(self):
         self.setup_job(HOTLINE_IN_SIGNING_KEY="k")
-        self.assertEqual(self.config()["integrations"][0]["fingerprintKey"], {"env": "HOTLINE_SIGNING_KEY"})
-        self.assertTrue(any("-e HOTLINE_SIGNING_KEY" in c for c in self.system.calls))
-        self.setup_job()
         self.assertNotIn("fingerprintKey", self.config()["integrations"][0])
+        self.assertFalse(any("HOTLINE_SIGNING_KEY" in c for c in self.system.calls))
+        self.assertIn("signing-key", self.output)
+        self.out.clear()
+        self.setup_job()
+        self.assertNotIn("signing-key", self.output)
 
     def test_records_the_address_of_minimal_records_only_when_asked(self):
         self.setup_job()
@@ -147,24 +149,38 @@ class Config(Base):
         self.assertEqual(not_passed["id"], "not-passed")
         self.assertIs(not_passed["urlFull"], True)
 
-    def test_puts_the_labels_in_every_exporter_extra_labels_and_the_exporters_own_winning(self):
+    def test_writes_the_labels_once_for_every_exporter_with_the_labels_input_winning(self):
         self.setup_job(
             HOTLINE_IN_EXPORTERS='- otlp: { endpoint: "http://a:4318" }\n'
-                                 '- otlp: { endpoint: "http://b:4318", resource: { service.name: mine } }',
+                                 '- otlp: { endpoint: "http://b:4318" }',
             HOTLINE_IN_LABELS="{team: infra, vcs.ref.head.name: custom}")
-        for index in (0, 1):
-            r = self.resource(index)
-            self.assertEqual(r["cicd.pipeline.name"], "CI build")
-            self.assertEqual(r["cicd.pipeline.task.name"], "lint")
-            self.assertEqual(r["cicd.pipeline.run.id"], "42")
-            self.assertEqual(r["vcs.repository.name"], "acme/shop")
-            self.assertEqual(r["hotline.ci.run_attempt"], "1")
-            self.assertEqual(r["hotline.ci.event"], "push")
-            self.assertEqual(r["host.name"], "runner-1")
-            self.assertEqual(r["hotline.runner.environment"], "github-hosted")
-            self.assertEqual(r["team"], "infra")
-            self.assertEqual(r["vcs.ref.head.name"], "custom")
-        self.assertEqual(self.resource(1)["service.name"], "mine")
+        for exporter in self.config()["exporters"]:
+            self.assertNotIn("resource", exporter["otlp"])
+        labels = self.labels()
+        self.assertEqual(labels["cicd.pipeline.name"], "CI build")
+        self.assertEqual(labels["cicd.pipeline.task.name"], "lint")
+        self.assertEqual(labels["cicd.pipeline.run.id"], "42")
+        self.assertEqual(labels["vcs.repository.name"], "acme/shop")
+        self.assertEqual(labels["hotline.ci.run_attempt"], "1")
+        self.assertEqual(labels["hotline.ci.event"], "push")
+        self.assertEqual(labels["host.name"], "runner-1")
+        self.assertEqual(labels["hotline.runner.environment"], "github-hosted")
+        self.assertEqual(labels["team"], "infra")
+        self.assertEqual(labels["vcs.ref.head.name"], "custom")
+        self.assertNotIn("resource", self.output)
+
+    def test_moves_an_exporters_own_labels_into_the_shared_ones_with_a_warning_the_later_winning(self):
+        self.setup_job(
+            HOTLINE_IN_EXPORTERS='- otlp: { endpoint: "http://a:4318", resource: { service.name: first, team: a } }\n'
+                                 '- otlp: { endpoint: "http://b:4318", resource: { service.name: mine } }',
+            HOTLINE_IN_LABELS="{team: infra}")
+        for exporter in self.config()["exporters"]:
+            self.assertNotIn("resource", exporter["otlp"])
+        self.assertEqual(self.labels()["service.name"], "mine")
+        self.assertEqual(self.labels()["team"], "a")
+        self.assertEqual(self.labels()["cicd.pipeline.name"], "CI build")
+        self.assertIn("resource", self.output)
+        self.assertIn("http://b:4318", self.output)
 
     def test_passes_passthrough_and_ech_relay_and_leaves_ech_out_when_empty(self):
         self.setup_job()
@@ -193,9 +209,9 @@ class RunnerAndShutdown(Base):
 
     def test_labels_a_pull_request_with_its_branch_not_the_merge_ref(self):
         self.setup_job(GITHUB_REF_NAME="119/merge", GITHUB_HEAD_REF="claude/trial")
-        self.assertEqual(self.resource()["vcs.ref.head.name"], "claude/trial")
+        self.assertEqual(self.labels()["vcs.ref.head.name"], "claude/trial")
         self.setup_job(GITHUB_REF_NAME="main")
-        self.assertEqual(self.resource()["vcs.ref.head.name"], "main")
+        self.assertEqual(self.labels()["vcs.ref.head.name"], "main")
 
 
 class Issuer(Base):
@@ -240,41 +256,41 @@ TRACE = "https://1.1.1.1/cdn-cgi/trace"
 class Region(Base):
     def test_uses_a_fixed_region_before_any_lookup(self):
         self.setup_job(HOTLINE_IN_REGION="eu-west-1")
-        self.assertEqual(self.resource()["cloud.region"], "eu-west-1")
+        self.assertEqual(self.labels()["cloud.region"], "eu-west-1")
         self.assertNotCalled("169.254.169.254")
 
     def test_tries_azure_then_aws_then_google_and_stops_at_the_first_answer(self):
         self.system.web.update({AWS_TOKEN: "tok", AWS_REGION: "eu-central-1",
                                 GOOGLE: "projects/1/zones/europe-west1-b"})
         self.setup_job()
-        self.assertEqual(self.resource()["cloud.region"], "eu-central-1")
+        self.assertEqual(self.labels()["cloud.region"], "eu-central-1")
         self.assertNotCalled("metadata.google.internal")
         self.system.web[AZURE] = "westeurope"
         self.setup_job()
-        self.assertEqual(self.resource()["cloud.region"], "westeurope")
+        self.assertEqual(self.labels()["cloud.region"], "westeurope")
 
     def test_turns_a_google_zone_into_a_region(self):
         self.system.web[GOOGLE] = "projects/1/zones/europe-west1-b"
         self.setup_job()
-        self.assertEqual(self.resource()["cloud.region"], "europe-west1")
+        self.assertEqual(self.labels()["cloud.region"], "europe-west1")
 
     def test_on_githubs_runners_the_public_address_and_cloudflare_site_come_from_the_trace(self):
         self.system.web[TRACE] = "fl=1\nip=203.0.113.9\ncolo=AMS\n"
         self.setup_job()
-        self.assertEqual(self.resource()["hotline.runner.public_ip"], "203.0.113.9")
-        self.assertEqual(self.resource()["cloud.region"], "AMS")
+        self.assertEqual(self.labels()["hotline.runner.public_ip"], "203.0.113.9")
+        self.assertEqual(self.labels()["cloud.region"], "AMS")
 
     def test_metadata_wins_for_the_region_but_the_address_is_still_labelled(self):
         self.system.web.update({AZURE: "westeurope", TRACE: "ip=203.0.113.9\ncolo=AMS\n"})
         self.setup_job()
-        self.assertEqual(self.resource()["cloud.region"], "westeurope")
-        self.assertEqual(self.resource()["hotline.runner.public_ip"], "203.0.113.9")
+        self.assertEqual(self.labels()["cloud.region"], "westeurope")
+        self.assertEqual(self.labels()["hotline.runner.public_ip"], "203.0.113.9")
 
     def test_no_public_address_lookup_on_a_self_hosted_runner_unless_asked(self):
         self.system.web[TRACE] = "ip=203.0.113.9\ncolo=AMS\n"
         self.setup_job(RUNNER_ENVIRONMENT="self-hosted")
         self.assertNotCalled("1.1.1.1")
-        self.assertNotIn("hotline.runner.public_ip", self.resource())
+        self.assertNotIn("hotline.runner.public_ip", self.labels())
         self.setup_job(RUNNER_ENVIRONMENT="self-hosted", HOTLINE_IN_REGION_LOOKUP="public-ip")
         self.assertTrue(self.called("1.1.1.1"))
 
@@ -284,7 +300,7 @@ class Region(Base):
         self.assertNotCalled("1.1.1.1")
         self.assertTrue(self.state.exists())
         self.setup_job(HOTLINE_IN_REGION="auto", RUNNER_ENVIRONMENT="self-hosted")
-        self.assertNotIn("cloud.region", self.resource())
+        self.assertNotIn("cloud.region", self.labels())
         self.assertTrue(self.state.exists())
 
 

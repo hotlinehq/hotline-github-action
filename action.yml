@@ -32,7 +32,7 @@ inputs:
     required: false
     default: '[80]'
   signing-key:
-    description: "A secret that signs the records. Without it records are sent unsigned."
+    description: "No longer used: the proxy signs its records itself, with a new key every hour. Setting it only gives a warning; it will be removed."
     required: false
     default: ''
   record-urls:

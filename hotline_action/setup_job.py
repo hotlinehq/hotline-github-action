@@ -109,12 +109,19 @@ def run_setup(env, system, root, log=print):
 
         # ---- the config -----------------------------------------------
         at("writing the config")
-        signing = bool(env.get("HOTLINE_IN_SIGNING_KEY"))
+        if env.get("HOTLINE_IN_SIGNING_KEY"):
+            warn(log, "The 'signing-key' input is no longer used: the proxy signs its "
+                      "records itself, with a new key every hour. Remove the input.")
+        moved = configuration.own_labels(exporters)
+        if moved:
+            warn(log, "Labels set on an exporter (resource) now go to every exporter, since "
+                      "the proxy sends the same labels everywhere: " + ", ".join(moved)
+                      + ". Use the 'labels' input instead.")
         config = configuration.build(
             exporters=exporters, apis=apis,
             labels=configuration.base_labels(env, found_region, public_ip, digest),
             extra_labels=extra_labels, passthrough=passthrough, ech_relay=ech_relay,
-            integration=integration, mode=mode, signing=signing,
+            integration=integration, mode=mode,
             record_urls=env.get("HOTLINE_IN_RECORD_URLS", "").lower() == "true")
         # JSON is valid YAML
         (state / "config" / "hotline-proxy.yaml").write_text(json.dumps(config, indent=2))
@@ -128,8 +135,7 @@ def run_setup(env, system, root, log=print):
             "--user", f"{PROXY_UID}:{PROXY_UID}", "--read-only", "--cap-drop", "ALL",
             "-v", f"{state}/config:/etc/hotline/config:ro", "-v", f"{state}/ca:/etc/hotline/ci:ro",
             "-v", f"{env.get('GITHUB_WORKSPACE') or os.getcwd()}:/workspace:ro",
-            *env_args, ref, "run", "--config", "/etc/hotline/config/hotline-proxy.yaml", *PROXY_STOP_FLAGS,
-            env={"HOTLINE_SIGNING_KEY": env.get("HOTLINE_IN_SIGNING_KEY", "")} if signing else None)
+            *env_args, ref, "run", "--config", "/etc/hotline/config/hotline-proxy.yaml", *PROXY_STOP_FLAGS)
         undo.append(lambda: system.try_run("docker", "rm", "-f", CONTAINER))
 
         at("waiting for the proxy to be ready")
