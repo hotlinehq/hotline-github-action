@@ -12,6 +12,8 @@ IMAGE_REPO = "ghcr.io/hotlinehq/hotline-proxy"
 CONTAINER = "hotline-ci-proxy"
 PROXY_UID = 64321  # the proxy's own numeric user; the firewall leaves it out
 PROXY_PORT = 18080
+# the folder the proxy keeps its exporters' disk queues in, inside its container
+QUEUE_FOLDER = "/var/lib/hotline/queue"
 ADMIN_PORT = 18081
 INTERCEPT_PORT = 18444
 CA_FILE = "/usr/local/share/ca-certificates/hotline-ci.crt"

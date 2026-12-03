@@ -1,6 +1,9 @@
 """The proxy's config, written from the action's inputs."""
 
-from .common import ADMIN_PORT, INTERCEPT_PORT, PROXY_PORT, RUNNER_PASSTHROUGH
+from .common import ADMIN_PORT, INTERCEPT_PORT, PROXY_PORT, QUEUE_FOLDER, RUNNER_PASSTHROUGH
+
+# room on disk for each exporter's queue when the collector cannot keep up
+QUEUE_DISK = "256MiB"
 
 
 def _abspath(value):
@@ -60,11 +63,16 @@ def build(*, exporters, apis, labels, extra_labels, passthrough, ech_relay,
     # ours, then the labels input, then each exporter's in order, the later winning.
     shared = {**labels, **(extra_labels or {})}
     out_exporters = []
-    for entry in exporters:
+    for index, entry in enumerate(exporters):
         entry = dict(entry)
         if isinstance(entry.get("otlp"), dict):
             otlp = dict(entry["otlp"])
             shared.update(otlp.pop("resource", None) or {})
+            # the proxy refuses an OTLP exporter without a disk queue; each
+            # gets its own folder on the one mount the proxy can write
+            if "queueFolder" not in otlp and "queueDisk" not in otlp:
+                otlp["queueFolder"] = f"{QUEUE_FOLDER}/{index}"
+                otlp["queueDisk"] = QUEUE_DISK
             entry["otlp"] = otlp
         out_exporters.append(entry)
 

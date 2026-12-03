@@ -21,6 +21,8 @@ def run_teardown(env, system, root=None, log=print):
     except Exception:
         exited = "unknown"
     system.try_run("docker", "rm", "-f", CONTAINER)
+    # what the proxy left in its disk queues belongs to its own user
+    system.try_run("sudo", "rm", "-rf", str(state_dir(env) / "queue"))
     untrust_ca(system)
 
     summary = env.get("GITHUB_STEP_SUMMARY")

@@ -10,7 +10,7 @@ import subprocess
 
 from . import config as configuration
 from . import image, region
-from .common import (ADMIN_PORT, CA_FILE, CONTAINER, PROXY_PORT, PROXY_STOP_FLAGS, PROXY_UID, READYZ,
+from .common import (ADMIN_PORT, CA_FILE, CONTAINER, PROXY_PORT, PROXY_STOP_FLAGS, PROXY_UID, QUEUE_FOLDER, READYZ,
                      Fail, redirect_off, redirect_on, state_dir, untrust_ca, warn)
 
 
@@ -64,9 +64,14 @@ def run_setup(env, system, root, log=print):
         shutil.rmtree(state, ignore_errors=True)
         (state / "ca").mkdir(parents=True)
         (state / "config").mkdir()
+        (state / "queue").mkdir()
         for folder in (state, state / "ca", state / "config"):
             folder.chmod(0o755)
         undo.append(lambda: shutil.rmtree(state, ignore_errors=True))
+        # the container is read-only: the exporters' disk queues go here, which only the proxy's user can write
+        system.run("sudo", "chown", str(PROXY_UID), str(state / "queue"))
+        system.run("sudo", "chmod", "700", str(state / "queue"))
+        undo.append(lambda: system.try_run("sudo", "rm", "-rf", str(state / "queue")))
 
         # ---- inputs ---------------------------------------------------
         at("reading the inputs")
@@ -159,6 +164,7 @@ def run_setup(env, system, root, log=print):
             "docker", "run", "-d", "--name", CONTAINER, "--network", "host",
             "--user", f"{PROXY_UID}:{PROXY_UID}", "--read-only", "--cap-drop", "ALL",
             "-v", f"{state}/config:/etc/hotline/config:ro", "-v", f"{state}/ca:/etc/hotline/ci:ro",
+            "-v", f"{state}/queue:{QUEUE_FOLDER}",
             "-v", f"{env.get('GITHUB_WORKSPACE') or os.getcwd()}:/workspace:ro",
             *env_args, ref, "run", "--config", "/etc/hotline/config/hotline-proxy.yaml", *PROXY_STOP_FLAGS)
         undo.append(lambda: system.try_run("docker", "rm", "-f", CONTAINER))

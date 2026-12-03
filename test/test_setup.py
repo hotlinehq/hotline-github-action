@@ -161,6 +161,26 @@ class Config(Base):
         self.assertEqual(labels["vcs.ref.head.name"], "custom")
         self.assertNotIn("resource", self.output)
 
+    def test_gives_each_exporter_without_a_disk_queue_its_own_folder_on_a_mount_only_the_proxy_writes(self):
+        # the proxy refuses an OTLP exporter without a disk queue (Hotline, 2026-12-03)
+        self.setup_job(
+            HOTLINE_IN_EXPORTERS='- otlp: { endpoint: "http://a:4318" }\n'
+                                 '- otlp: { endpoint: "http://b:4318" }')
+        exporters = [e["otlp"] for e in self.config()["exporters"]]
+        self.assertEqual([e["queueFolder"] for e in exporters],
+                         ["/var/lib/hotline/queue/0", "/var/lib/hotline/queue/1"])
+        self.assertEqual([e["queueDisk"] for e in exporters], ["256MiB", "256MiB"])
+        self.assertTrue(self.called(f"sudo chown 64321 {self.state / 'queue'}"))
+        run = next(c for c in self.system.calls if c.startswith("docker run"))
+        self.assertIn(f"-v {self.state / 'queue'}:/var/lib/hotline/queue ", run)
+        self.assertLess(self.index("sudo chown 64321 " + str(self.state / "queue")), self.index("docker run"))
+
+    def test_leaves_a_disk_queue_the_exporter_sets_alone(self):
+        self.setup_job(
+            HOTLINE_IN_EXPORTERS='- otlp: { endpoint: "http://a:4318", queueFolder: /tmp/q, queueDisk: 1GiB }')
+        otlp = self.config()["exporters"][0]["otlp"]
+        self.assertEqual((otlp["queueFolder"], otlp["queueDisk"]), ("/tmp/q", "1GiB"))
+
     def test_moves_an_exporters_own_labels_into_the_shared_ones_with_a_warning_the_later_winning(self):
         self.setup_job(
             HOTLINE_IN_EXPORTERS='- otlp: { endpoint: "http://a:4318", resource: { service.name: first, team: a } }\n'
@@ -459,6 +479,8 @@ class FailOpen(Base):
         self.assertTrue(self.called("-D OUTPUT"))
         self.assertLess(self.index("sudo rm -f /usr/local", last=True),
                         self.index("docker rm -f hotline-ci-proxy", last=True))
+        self.assertLess(self.index("docker rm -f hotline-ci-proxy", last=True),
+                        self.index(f"sudo rm -rf {self.state / 'queue'}"))
 
     def test_the_warning_says_why(self):
         self.system.fail = ["docker pull"]

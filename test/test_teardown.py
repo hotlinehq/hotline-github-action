@@ -17,6 +17,12 @@ class Teardown(Base):
         self.assertLess(self.index("-D OUTPUT"), self.index("docker stop"))
         self.assertFalse(self.state.exists())
 
+    def test_removes_the_disk_queue_the_proxys_own_user_wrote_after_the_proxy_stopped(self):
+        self.setup_job()
+        self.system.calls.clear()
+        self.teardown_job()
+        self.assertLess(self.index("docker stop"), self.index(f"sudo rm -rf {self.state / 'queue'}"))
+
     def test_still_removes_the_rule_and_the_trusted_issuer_when_the_proxy_was_already_gone(self):
         self.setup_job()
         self.system.calls.clear()
