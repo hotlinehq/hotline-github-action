@@ -31,10 +31,6 @@ inputs:
     description: "Outgoing plain HTTP ports sent to the proxy, as a YAML list."
     required: false
     default: '[80]'
-  signing-key:
-    description: "No longer used: the proxy signs its records itself, with a new key every hour. Setting it only gives a warning; it will be removed."
-    required: false
-    default: ''
   record-urls:
     description: "`true` puts the whole address of each call, query string included and not redacted, on the records of calls to hosts with no api, which are the minimal ones. Off by default, since query strings often hold secrets."
     required: false
@@ -84,7 +80,6 @@ runs:
         HOTLINE_IN_ECH_RELAY: ${{ inputs.ech-relay }}
         HOTLINE_IN_TLS_PORTS: ${{ inputs.tls-ports }}
         HOTLINE_IN_HTTP_PORTS: ${{ inputs.http-ports }}
-        HOTLINE_IN_SIGNING_KEY: ${{ inputs.signing-key }}
         HOTLINE_IN_RECORD_URLS: ${{ inputs.record-urls }}
         HOTLINE_IN_MODE: ${{ inputs.mode }}
         HOTLINE_IN_IMAGE: ${{ inputs.image }}

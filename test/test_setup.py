@@ -130,15 +130,6 @@ class Config(Base):
         self.assertNotIn("s3cret", " ".join(self.system.calls))
         self.assertNotIn("s3cret", (self.state / "config" / "hotline-proxy.yaml").read_text())
 
-    def test_ignores_the_old_signing_key_with_a_warning_since_the_proxy_signs_by_itself(self):
-        self.setup_job(HOTLINE_IN_SIGNING_KEY="k")
-        self.assertNotIn("fingerprintKey", self.config()["integrations"][0])
-        self.assertFalse(any("HOTLINE_SIGNING_KEY" in c for c in self.system.calls))
-        self.assertIn("signing-key", self.output)
-        self.out.clear()
-        self.setup_job()
-        self.assertNotIn("signing-key", self.output)
-
     def test_records_the_address_of_minimal_records_only_when_asked(self):
         self.setup_job()
         self.assertNotIn("urlFull", self.config()["integrations"][1])

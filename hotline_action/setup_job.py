@@ -109,9 +109,6 @@ def run_setup(env, system, root, log=print):
 
         # ---- the config -----------------------------------------------
         at("writing the config")
-        if env.get("HOTLINE_IN_SIGNING_KEY"):
-            warn(log, "The 'signing-key' input is no longer used: the proxy signs its "
-                      "records itself, with a new key every hour. Remove the input.")
         moved = configuration.own_labels(exporters)
         if moved:
             warn(log, "Labels set on an exporter (resource) now go to every exporter, since "
