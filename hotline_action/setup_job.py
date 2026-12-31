@@ -119,8 +119,11 @@ def run_setup(env, system, root, log=print):
         key, crt = state / "ca" / "ca.key", state / "ca" / "ca.crt"
         old_umask = os.umask(0o077)
         try:
+            # P-384, not P-256: 256-bit curves are in doubt since the
+            # 2 December 2026 government statements, and the proxy warns on
+            # them. ML-DSA waits until curl, Node and Python accept it.
             system.run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
-                       "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
+                       "ec_paramgen_curve:P-384", "-sha384", "-nodes", "-days", "1",
                        "-subj", "/CN=Hotline CI issuer",
                        "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
                        "-addext", "keyUsage=critical,keyCertSign,cRLSign",
