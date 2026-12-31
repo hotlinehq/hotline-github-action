@@ -227,12 +227,13 @@ class RunnerAndShutdown(Base):
 
 
 class Issuer(Base):
-    def test_makes_an_ecdsa_p256_certificate_named_hotline_ci_issuer_valid_for_a_day(self):
+    def test_makes_an_ecdsa_p384_certificate_named_hotline_ci_issuer_valid_for_a_day(self):
         self.setup_job()
         crt = str(self.state / "ca" / "ca.crt")
         text = subprocess.run(["openssl", "x509", "-in", crt, "-noout", "-text"],
                               capture_output=True, text=True, check=True).stdout
-        self.assertIn("prime256v1", text)
+        self.assertIn("secp384r1", text)
+        self.assertIn("ecdsa-with-SHA384", text)
         self.assertRegex(text, r"CN ?= ?Hotline CI issuer")
         self.assertIn("CA:TRUE", text)
 
